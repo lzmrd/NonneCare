@@ -22,8 +22,9 @@ DEFINIZIONI = [
     {
         "name": "avvisa_famiglia",
         "description": (
-            "Avvisa subito i figli su Telegram. Usalo solo per un rischio reale: vuole uscire di casa, "
-            "è caduta, sta male, ha molta paura e non si calma. Restituisce se l'avviso è partito."
+            "Avvisa subito i figli su Telegram. Usalo solo per un rischio reale: vuole uscire di casa o si prepara "
+            "a farlo, di notte va ai fornelli, è caduta, sta male, ha molta paura e non si calma. Non basta che "
+            "dica di voler tornare a casa. Restituisce se l'avviso è partito."
         ),
         "input_schema": {
             "type": "object",
