@@ -1,13 +1,17 @@
-"""Test senza rete: messaggi della famiglia di notte e frasi rimaste senza risposta.
+"""Test senza rete: messaggi della famiglia di notte, frasi senza risposta, avvisi ripetuti, registro condiviso.
 
     python -m unittest test_sicurezza
 """
 import array
+import asyncio
+import multiprocessing
+import os
 import shutil
 import tempfile
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import config
@@ -18,6 +22,7 @@ import bacheca  # noqa: E402
 import famiglia  # noqa: E402
 import main  # noqa: E402
 import nina  # noqa: E402
+import registro  # noqa: E402
 import sospesi  # noqa: E402
 import strumenti  # noqa: E402
 import voce  # noqa: E402
@@ -53,7 +58,7 @@ class MessaggiDiNotte(Base):
         super().setUp()
         with mock.patch("anthropic.Anthropic"):
             self.nina = nina.Nina()
-        self.nina._turno = lambda contenuto: "Sono qui."
+        self.nina._turno = lambda *_: "Sono qui."
         self.letti = []
         bacheca.aggiungi_annuncio("Marco passa domani", "Marco")
 
@@ -172,6 +177,222 @@ class FrasiSenzaRisposta(Base):
         self.assertEqual(main.capisci_e_rispondi(b"\0\0", lambda pcm: "Ciao", lambda d: "Eccomi"), "Eccomi")
         sospesi.manda(senza_rete)
         self.assertEqual(self.inviati, [])
+
+
+class AvvisiRipetuti(Base):
+    """Un avviso che nessuno ha visto si ripete, finché un familiare scrive al bot."""
+
+    def setUp(self):
+        super().setUp()
+        p = mock.patch.dict("os.environ", {"FAMIGLIA_CHAT_ID": "1,2"})
+        p.start()
+        self.addCleanup(p.stop)
+        self.inizio = datetime.now()
+
+    def dopo(self, **quanto):
+        sospesi.ripeti_avviso(self.inizio + timedelta(seconds=2, **quanto))
+
+    def scrive(self, handler=None, chat=1, quando=None):
+        """Un messaggio Telegram che arriva al bot."""
+        async def niente(*_, **__):
+            return "Va bene."
+        messaggio = SimpleNamespace(text="Arrivo", date=(quando or datetime.now()).astimezone(), reply_text=niente)
+        update = SimpleNamespace(effective_chat=SimpleNamespace(id=chat, send_action=niente), message=messaggio,
+                                 effective_message=messaggio, effective_user=SimpleNamespace(first_name="Marco"))
+        with mock.patch("famiglia.chiedi_all_agente", niente):
+            asyncio.run((handler or famiglia.messaggio)(update, None))
+
+    def test_se_nessuno_risponde_si_ripete_ogni_cinque_minuti(self):
+        strumenti.avvisa_famiglia("È caduta")
+        self.dopo(minutes=4)
+        self.assertEqual(len(self.inviati), 1)
+        self.dopo(minutes=5)
+        self.dopo(minutes=6)
+        self.assertEqual(len(self.inviati), 2)
+        self.assertIn("È caduta", self.inviati[1])
+        self.dopo(minutes=11)
+        self.assertEqual(len(self.inviati), 3)
+
+    def test_dopo_un_ora_smette(self):
+        strumenti.avvisa_famiglia("È caduta")
+        for minuti in range(1, 180):
+            self.dopo(minutes=minuti)
+        self.assertLessEqual(len(self.inviati), 13)
+        self.assertGreaterEqual(len(self.inviati), 11)
+
+    def test_il_primo_avviso_dice_come_fermare_le_ripetizioni(self):
+        strumenti.avvisa_famiglia("È caduta")
+        self.assertIn("scrivete qui", self.inviati[0])
+
+    def test_se_un_familiare_scrive_smette_e_gli_altri_lo_sanno(self):
+        strumenti.avvisa_famiglia("È caduta")
+        self.scrive()
+        self.assertIn("Marco", self.inviati[1])
+        self.dopo(minutes=30)
+        self.assertEqual(len(self.inviati), 2)
+
+    def test_chi_scrive_dopo_la_chiusura_non_manda_altri_messaggi_a_tutti(self):
+        strumenti.avvisa_famiglia("È caduta")
+        self.scrive()
+        self.scrive()
+        self.assertEqual(len(self.inviati), 2)
+
+    def test_un_messaggio_scritto_prima_dell_avviso_non_lo_ferma(self):
+        strumenti.avvisa_famiglia("È caduta")
+        self.scrive(quando=self.inizio - timedelta(minutes=1))
+        self.dopo(minutes=5)
+        self.assertEqual(len(self.inviati), 2)
+        self.assertIn("RIPETO", self.inviati[1])
+
+    def test_un_estraneo_non_lo_ferma(self):
+        strumenti.avvisa_famiglia("È caduta")
+        self.scrive(chat=99)
+        self.dopo(minutes=5)
+        self.assertIn("RIPETO", self.inviati[1])
+
+    def test_la_radio_accesa_lo_ripete_da_sola(self):
+        strumenti.avvisa_famiglia("È caduta")
+        sei_minuti_fa = (datetime.now() - timedelta(minutes=6)).timestamp()
+        os.utime(sospesi.AVVISO_APERTO, (sei_minuti_fa, sei_minuti_fa))
+        with mock.patch("sospesi.threading.Thread") as filo, mock.patch("sospesi.time.sleep", side_effect=SystemExit):
+            sospesi.avvia(senza_rete)
+            with self.assertRaises(SystemExit):  # un solo giro del filo, poi si ferma
+                filo.call_args.kwargs["target"]()
+        self.assertIn("RIPETO", self.inviati[1])
+
+    def test_anche_un_vocale_lo_ferma(self):
+        import telegram
+        app = []
+        with mock.patch("famiglia.TELEGRAM_TOKEN", "1:a"), \
+                mock.patch("telegram.ext.Application.run_polling", lambda s, *a, **k: app.append(s)):
+            famiglia.main()
+        chat = telegram.Chat(1, "private")
+        vocale = telegram.Update(1, message=telegram.Message(
+            1, datetime.now().astimezone(), chat, voice=telegram.Voice("a", "a", 3)))
+        trovati = [h.callback for h in app[0].handlers[0] if h.check_update(vocale)]
+        self.assertEqual(len(trovati), 1)
+        strumenti.avvisa_famiglia("È caduta")
+        self.scrive(trovati[0])
+        self.dopo(minutes=30)
+        self.assertEqual(len(self.inviati), 2)
+
+    def test_se_arriva_un_secondo_avviso_si_ripetono_tutti_e_due(self):
+        strumenti.avvisa_famiglia("È caduta")
+        strumenti.avvisa_famiglia("Le fa male una gamba")
+        self.dopo(minutes=5)
+        self.assertEqual(len(self.inviati), 3)
+        self.assertIn("È caduta", self.inviati[2])
+        self.assertIn("Le fa male una gamba", self.inviati[2])
+
+    def test_se_telegram_non_va_la_ripetizione_parte_appena_torna(self):
+        strumenti.avvisa_famiglia("È caduta")
+        self.telegram = False
+        self.dopo(minutes=5)
+        self.telegram = True
+        self.dopo(minutes=6)
+        self.assertEqual(len(self.inviati), 2)
+
+    def test_un_avviso_partito_in_ritardo_si_ripete(self):
+        self.telegram = False
+        strumenti.avvisa_famiglia("È caduta")
+        self.dopo(hours=2)  # intanto è passata l'ora
+        self.telegram = True
+        sospesi.manda(senza_rete)
+        self.assertEqual(len(self.inviati), 1)
+        self.dopo(minutes=5)
+        self.assertEqual(len(self.inviati), 2)
+        self.assertIn("È caduta", self.inviati[1])
+
+    def test_una_frase_senza_risposta_non_si_ripete(self):
+        sospesi.aggiungi_detto("Che ore sono?")
+        sospesi.manda(senza_rete)
+        self.dopo(minutes=5)
+        self.assertEqual(len(self.inviati), 1)
+
+    def test_se_un_familiare_scrive_mentre_la_ripetizione_parte_l_avviso_resta_chiuso(self):
+        strumenti.avvisa_famiglia("È caduta")
+
+        def invia(testo):
+            sospesi.avviso_visto(datetime.now() + timedelta(seconds=1))
+            return self._invia(testo)
+        with mock.patch("avvisi.invia", invia):
+            self.dopo(minutes=5)
+        self.dopo(minutes=11)
+        self.assertEqual(len(self.inviati), 2)
+
+
+class QuandoClaudeNonDaUnaRisposta(Base):
+    """Se Claude rifiuta, o non scrive niente, Nina dice la frase di riserva e i figli leggono le parole di lei."""
+
+    def nina_con(self, motivo, blocchi=()):
+        uso = SimpleNamespace(input_tokens=0, output_tokens=0, cache_read_input_tokens=0)
+        with mock.patch("anthropic.Anthropic") as claude:
+            claude.return_value.messages.create.return_value = SimpleNamespace(
+                stop_reason=motivo, content=list(blocchi), usage=uso)
+            return nina.Nina()
+
+    def test_se_claude_rifiuta_le_sue_parole_arrivano_ai_figli(self):
+        self.assertIn("sono qui con te", self.nina_con("refusal").rispondi("Voglio farla finita"))
+        sospesi.manda(senza_rete)
+        self.assertIn("Voglio farla finita", self.inviati[0])
+
+    def test_se_claude_non_scrive_niente_le_sue_parole_arrivano_ai_figli(self):
+        self.nina_con("max_tokens").rispondi("Sono caduta")
+        sospesi.manda(senza_rete)
+        self.assertIn("Sono caduta", self.inviati[0])
+
+    def test_se_il_promemoria_della_pillola_non_riesce_non_arriva_niente(self):
+        self.nina_con("refusal").parla_per_prima("È l'ora della pillola")
+        sospesi.manda(senza_rete)
+        self.assertEqual(self.inviati, [])
+
+    def test_una_risposta_normale_non_arriva_ai_figli(self):
+        testo = SimpleNamespace(type="text", text="Raccontami.")
+        self.assertEqual(self.nina_con("end_turn", [testo]).rispondi("Ciao"), "Raccontami.")
+        sospesi.manda(senza_rete)
+        self.assertEqual(self.inviati, [])
+
+
+def _scrivi_tante_righe(chi):
+    for i in range(150):
+        registro.annota(chi, numero=i)
+
+
+class RegistroCondiviso(Base):
+    """La radio e il bot sono due programmi che scrivono nello stesso registro."""
+
+    def test_radio_e_bot_insieme_non_rompono_la_catena(self):
+        registro.annota("avvio")
+        processi = multiprocessing.get_context("fork")
+        scrittori = [processi.Process(target=_scrivi_tante_righe, args=(chi,)) for chi in ("radio", "bot")]
+        for s in scrittori:
+            s.start()
+        for s in scrittori:
+            s.join()
+        registro.annota("fine")
+        integro, spiegazione = registro.verifica()
+        self.assertTrue(integro, spiegazione)
+        self.assertEqual(len(registro.FILE.read_text(encoding="utf-8").splitlines()), 302)
+
+    def test_una_riga_lasciata_a_meta_dalla_corrente_staccata_non_ferma_la_radio(self):
+        registro.annota("nonna", testo="Ciao")
+        with registro.FILE.open("a", encoding="utf-8") as f:
+            f.write('{"ora": "2026-12-25T03:12:00", "tipo": "non')
+        registro.annota("nonna", testo="Sono sveglia")
+        integro, spiegazione = registro.verifica()
+        self.assertTrue(integro, spiegazione)
+        self.assertEqual(len(registro.FILE.read_text(encoding="utf-8").splitlines()), 2)
+
+    def test_una_riga_cambiata_si_scopre_ancora(self):
+        for testo in ("uno", "due", "tre"):
+            registro.annota("nonna", testo=testo)
+        registro.FILE.write_text(registro.FILE.read_text(encoding="utf-8").replace("due", "DUE"), encoding="utf-8")
+        self.assertFalse(registro.verifica()[0])
+
+    def test_righe_lunghe_e_accenti_non_rompono_la_catena(self):
+        for _ in range(3):
+            registro.annota("resoconto", testo="è " * 9000)
+        self.assertTrue(registro.verifica()[0])
 
 
 if __name__ == "__main__":

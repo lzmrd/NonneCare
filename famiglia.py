@@ -19,6 +19,7 @@ import bacheca
 import pillola
 import registro
 import sigillo
+import sospesi
 from config import CARTELLA, DATI, MODELLO, NOME_NONNA, TELEGRAM_TOKEN
 
 ORA_RESOCONTO = 7
@@ -250,10 +251,21 @@ def _storia(chat: str) -> list:
 async def _solo_famiglia(update: Update) -> bool:
     chat = str(update.effective_chat.id)
     if chat in avvisi.chat_famiglia():
+        await _ferma_le_ripetizioni(update)
         return True
     await update.message.reply_text(
         f"Questo bot è riservato alla famiglia. Il tuo ID è {chat}: va aggiunto a FAMIGLIA_CHAT_ID sulla radio.")
     return False
+
+
+async def _ferma_le_ripetizioni(update: Update) -> None:
+    """Chi scrive al bot ha visto l'avviso aperto: la radio non lo ripete più, e gli altri lo sanno."""
+    visto = sospesi.avviso_visto(update.effective_message.date.astimezone().replace(tzinfo=None))
+    if visto:
+        nome = update.effective_user.first_name if update.effective_user else "Un familiare"
+        registro.annota("avviso_visto", chi=nome, avviso=visto)
+        await asyncio.to_thread(avvisi.invia, f"👀 {nome} ha visto l'avviso, quindi non lo ripeto più:\n"
+                                + "\n".join(visto) + f"\nMettetevi d'accordo su chi sente {NOME_NONNA}.")
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -280,6 +292,12 @@ async def messaggio(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         _storie.pop(chat, None)
         testo = f"Non sono riuscito a rispondere ({type(errore).__name__}). Riprova tra poco."
     await update.message.reply_text(testo)
+
+
+async def non_scritto(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Vocali, foto, adesivi: il bot non li capisce, ma chi li manda ha visto l'avviso."""
+    if await _solo_famiglia(update):
+        await update.message.reply_text("Capisco solo i messaggi scritti: me lo scrivi, per favore?")
 
 
 async def resoconto(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -356,6 +374,7 @@ def main() -> None:
     app.add_handler(CommandHandler("sigilla", sigilla))
     app.add_handler(CommandHandler("pillola", pillola_adesso))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, messaggio))
+    app.add_handler(MessageHandler(filters.UpdateType.MESSAGE & ~filters.TEXT & ~filters.StatusUpdate.ALL, non_scritto))
     print("Bot della famiglia attivo (Ctrl+C per uscire)")
     app.run_polling()
 

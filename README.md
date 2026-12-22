@@ -9,7 +9,7 @@ Progetto in costruzione all'Agentic Hack Rome, 13-14 novembre 2026.
 1. **Ascolto** (`ascolto.py`): il rilevamento della voce gira sul Raspberry; in cloud va solo la frase già ritagliata.
 2. **Trascrizione e voce** (`voce.py`): ElevenLabs.
 3. **Cervello** (`nina.py`, `prompt_nina.md`): Claude, con regole precise: accoglie e reindirizza, non mente, non dice mai che una persona cara è morta, non finge di essere qualcun altro.
-4. **Strumenti** (`strumenti.py`): avvisare la famiglia, lasciare un messaggio per il mattino, mettere la sua canzone.
+4. **Strumenti** (`strumenti.py`): avvisare la famiglia, lasciare un messaggio per il mattino, mettere la sua canzone. Se nessun familiare scrive al bot, l'avviso si ripete ogni 5 minuti per un'ora.
 5. **Registro** (`registro.py`): ogni evento è legato al precedente con un hash.
 6. **Scatola nera** (`sigillo.py`): ogni mattina l'hash dell'ultima riga, che impegna tutto il registro, va in una transazione su Avalanche (rete di prova Fuji). Sulla blockchain va solo l'hash: i dati restano sul Raspberry. Nina può sbagliare; con il sigillo nessuno, nemmeno chi l'ha programmata, può riscrivere dopo quello che ha detto e fatto.
 7. **Bot della famiglia** (`famiglia.py`): un agente Claude su Telegram. La famiglia manda messaggi che la radio legge alla nonna, insegna ricordi, chiede com'è andata la notte, segna chi si occupa di un avviso, verifica il sigillo (`/verifica`).

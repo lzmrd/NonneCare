@@ -23,8 +23,9 @@ DEFINIZIONI = [
         "name": "avvisa_famiglia",
         "description": (
             "Avvisa subito i figli su Telegram. Usalo solo per un rischio reale: vuole uscire di casa o si prepara "
-            "a farlo, di notte va ai fornelli, è caduta, sta male, ha molta paura e non si calma. Non basta che "
-            "dica di voler tornare a casa. Restituisce se l'avviso è partito."
+            "a farlo, tra le 22 e le 8 va ai fornelli, è caduta, sta male, chiede aiuto, dice che vuole morire, "
+            "ha molta paura e non si calma. Non basta che dica di voler tornare a casa. Restituisce se l'avviso "
+            "è partito."
         ),
         "input_schema": {
             "type": "object",
@@ -59,7 +60,8 @@ DEFINIZIONI = [
         "name": "messaggio_per_la_famiglia",
         "description": (
             "Lascia un messaggio della nonna per i figli, che lo leggeranno al risveglio nel resoconto del mattino. "
-            "Usalo quando di notte vuole dire qualcosa al figlio o vuole chiamarlo e accetta di lasciare un messaggio."
+            "Usalo quando di notte vuole dire qualcosa al figlio o vuole chiamarlo e accetta di lasciare un messaggio. "
+            "Mai di tua iniziativa, nemmeno insieme ad avvisa_famiglia."
         ),
         "input_schema": {
             "type": "object",
@@ -96,7 +98,9 @@ DEFINIZIONI = [
 
 def avvisa_famiglia(motivo: str) -> str:
     ora = datetime.now().strftime("%H:%M")
-    partiti = avvisi.invia(f"⚠️ Nina, ore {ora}: {motivo}\nPassate da {NOME_NONNA} o chiamatela.")
+    sospesi.apri_avviso(motivo)  # prima di mandarlo: chi risponde subito lo deve trovare aperto
+    partiti = avvisi.invia(f"⚠️ Nina, ore {ora}: {motivo}\nPassate da {NOME_NONNA} o chiamatela.\n"
+                           "Appena lo vedete scrivete qui qualcosa: se no lo ripeto ogni 5 minuti, per un'ora.")
     if partiti:
         return f"Avviso partito: lo hanno ricevuto {partiti} familiari."
     sospesi.aggiungi_avviso(motivo)  # si riprova da soli appena si può

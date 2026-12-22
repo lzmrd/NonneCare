@@ -5,6 +5,7 @@ from datetime import datetime
 import anthropic
 
 import registro
+import sospesi
 import strumenti
 from config import CARTELLA, DATI, MODELLO, NOME_NONNA
 
@@ -60,14 +61,14 @@ class Nina:
         contesto = "".join(f"(Poco fa la radio le ha letto questo messaggio della famiglia: \"{t}\") "
                            for quando, t in self.annunci_recenti if time.monotonic() - quando < 30 * 60)
         self.annunci_recenti.clear()
-        return self._turno(f"[{_momento()}] {contesto}{detto}")
+        return self._turno(f"[{_momento()}] {contesto}{detto}", detto)
 
     def parla_per_prima(self, indicazione: str) -> str:
         """Nina inizia a parlare (per esempio per la pillola): l'indicazione non sono parole della nonna."""
         registro.annota("indicazione", testo=indicazione)
         return self._turno(f"[{_momento()}] (Indicazione per Nina, lei non ha parlato: {indicazione})")
 
-    def _turno(self, contenuto: str) -> str:
+    def _turno(self, contenuto: str, detto: str = "") -> str:
         if time.monotonic() - self.ultimo_scambio > PAUSA_NUOVA_CONVERSAZIONE_S:
             self._nuova_conversazione()
         self.ultimo_scambio = time.monotonic()
@@ -107,8 +108,10 @@ class Nina:
 
         testo = " ".join(b.text for b in risposta.content if b.type == "text").strip() if risposta else ""
         if not testo or risposta.stop_reason in ("refusal", "tool_use"):
-            # niente testo utilizzabile: frase sicura e conversazione da capo
+            # niente testo utilizzabile: frase sicura, conversazione da capo e le sue parole ai figli
             testo = RISPOSTA_DI_RISERVA.format(nome=NOME_NONNA)
+            if detto:
+                sospesi.aggiungi_detto(detto)
             self._nuova_conversazione()
         registro.annota("nina", testo=testo, modello=MODELLO)
         return testo

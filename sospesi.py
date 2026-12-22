@@ -1,15 +1,20 @@
-"""Frasi della nonna rimaste senza risposta e avvisi non partiti: si conservano e si mandano ai figli.
+"""Frasi della nonna rimaste senza risposta e avvisi non partiti o non visti: niente va perso.
 
 Se cade internet mentre lei dice "sono caduta", la famiglia deve saperlo comunque appena si può.
 Ogni voce è un file in dati/in_sospeso/ (così resta anche se la radio si riavvia) e si cancella
 quando il messaggio è partito. Un filo a parte riprova ogni 30 secondi, mentre la radio ascolta.
+
+Un avviso partito può restare non visto, se di notte nessuno sente il telefono: si ripete ogni
+5 minuti, per un'ora al massimo, finché un familiare scrive qualcosa al bot (famiglia.py).
 """
+import json
 import os
 import threading
 import time
 from datetime import datetime, timedelta
 
 import avvisi
+import registro
 from config import DATI, NOME_NONNA
 
 CARTELLA_SOSPESI = DATI / "in_sospeso"
@@ -18,6 +23,10 @@ SCADENZA_AUDIO = timedelta(hours=24)
 PAUSA_NON_CAPISCO = timedelta(hours=1)
 LUNGHEZZA_MASSIMA = 3500                 # Telegram accetta 4096 caratteri
 SECONDI_TRA_PROVE = 30
+AVVISO_APERTO = DATI / "avviso_aperto.json"  # avvisi che nessuno ha ancora visto; la data del file è l'ultimo invio
+RIPETI_OGNI = timedelta(minutes=5)
+RIPETI_PER = timedelta(hours=1)
+_SEGNO_AVVISO = "⚠️ "
 _FORMATO = "%Y%m%d-%H%M%S-%f"
 _ultimo_non_capisco: datetime | None = None
 
@@ -40,7 +49,7 @@ def aggiungi_detto(testo: str, quando: datetime | None = None) -> None:
 
 def aggiungi_avviso(motivo: str) -> None:
     """Un avviso che Telegram non ha accettato."""
-    _scrivi(f"⚠️ {motivo[:1000]}".encode(), ".txt")
+    _scrivi(f"{_SEGNO_AVVISO}{motivo[:1000]}".encode(), ".txt")
 
 
 def aggiungi_audio(pcm: bytes, quando: datetime | None = None) -> None:
@@ -87,12 +96,71 @@ def manda(trascrivi) -> None:
         gruppo = [voci.pop(0)]
         while voci and sum(len(r) + 1 for _, r in gruppo) + len(voci[0][1]) < LUNGHEZZA_MASSIMA:
             gruppo.append(voci.pop(0))
-        testo = (f"⚠️ La radio ha avuto un problema di collegamento e questo non vi era arrivato. "
+        testo = (f"⚠️ Nina non ha potuto rispondere a queste parole, o non ve le aveva potute mandare. "
                  f"Controllate che {NOME_NONNA} stia bene.\n" + "\n".join(r for _, r in gruppo))
         if not avvisi.invia(testo):
             return
         for percorso, _ in gruppo:
+            contenuto = percorso.read_text(encoding="utf-8")
+            if contenuto.startswith(_SEGNO_AVVISO):
+                apri_avviso(contenuto.removeprefix(_SEGNO_AVVISO), _quando(percorso))
             percorso.unlink(missing_ok=True)
+
+
+def _avviso_aperto() -> tuple[dict, datetime] | None:
+    """L'avviso ancora da vedere e l'ora dell'ultimo invio."""
+    try:
+        return (json.loads(AVVISO_APERTO.read_text(encoding="utf-8")),
+                datetime.fromtimestamp(AVVISO_APERTO.stat().st_mtime))
+    except (FileNotFoundError, ValueError):
+        return None
+
+
+def apri_avviso(motivo: str, quando: datetime | None = None) -> None:
+    """Da adesso l'avviso si ripete finché un familiare non lo vede. Se ce n'è già uno aperto si uniscono."""
+    adesso = datetime.now()
+    aperto = _avviso_aperto()
+    righe = aperto[0]["righe"] if aperto else []
+    riga = f"{quando or adesso:%H:%M} {motivo[:500]}"
+    if riga not in righe:
+        righe = (righe + [riga])[-5:]
+    DATI.mkdir(exist_ok=True)
+    provvisorio = AVVISO_APERTO.with_suffix(".tmp")
+    provvisorio.write_text(json.dumps({"ora": adesso.isoformat(timespec="seconds"), "righe": righe},
+                                      ensure_ascii=False), encoding="utf-8")
+    os.replace(provvisorio, AVVISO_APERTO)
+
+
+def avviso_visto(quando: datetime) -> list[str]:
+    """Un familiare ha scritto al bot: l'avviso non si ripete più. Restituisce le righe dell'avviso chiuso."""
+    aperto = _avviso_aperto()
+    if not aperto or quando < datetime.fromisoformat(aperto[0]["ora"]):  # scritto prima dell'avviso
+        return []
+    AVVISO_APERTO.unlink(missing_ok=True)
+    return aperto[0]["righe"]
+
+
+def ripeti_avviso(adesso: datetime | None = None) -> None:
+    """Se nessun familiare ha ancora visto l'avviso, lo rimanda."""
+    adesso = adesso or datetime.now()
+    aperto = _avviso_aperto()
+    if not aperto:
+        return
+    avviso, ultimo_invio = aperto
+    if adesso - datetime.fromisoformat(avviso["ora"]) > RIPETI_PER:
+        AVVISO_APERTO.unlink(missing_ok=True)
+        return
+    if adesso - ultimo_invio < RIPETI_OGNI:
+        return
+    partiti = avvisi.invia("⚠️ RIPETO, nessuno ha ancora risposto:\n" + "\n".join(avviso["righe"])
+                           + f"\nPassate da {NOME_NONNA} o chiamatela. Per fermarmi scrivete qui qualcosa.")
+    if not partiti:
+        return
+    try:
+        os.utime(AVVISO_APERTO, (adesso.timestamp(), adesso.timestamp()))
+    except FileNotFoundError:
+        pass  # visto proprio adesso: resta chiuso
+    registro.annota("avviso_ripetuto", avviso=avviso["righe"], familiari_avvisati=partiti)
 
 
 def avvia(trascrivi) -> None:
@@ -103,5 +171,9 @@ def avvia(trascrivi) -> None:
                 manda(trascrivi)
             except Exception as errore:
                 print(f"⚠️  frasi in sospeso non mandate: {errore}")
+            try:
+                ripeti_avviso()
+            except Exception as errore:
+                print(f"⚠️  avviso non ripetuto: {errore}")
             time.sleep(SECONDI_TRA_PROVE)
     threading.Thread(target=giro, daemon=True, name="sospesi").start()
