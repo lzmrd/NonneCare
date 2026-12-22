@@ -4,18 +4,19 @@ from datetime import datetime, timedelta
 
 import registro
 import avvisi
+import bacheca
 import pillola
+import sospesi
 from config import DATI, NOME_NONNA
 
 # Azioni da fare dopo che Nina ha finito di parlare (per ora: la canzone)
 azioni_in_sospeso: list[str] = []
 
-# Domande di controllo ai figli: mai di notte (dormono) e una sola per argomento ogni due ore,
+# Domande di controllo ai figli: mai di notte (riposano) e una sola per argomento ogni due ore,
 # così se lei ripete la stessa cosa dieci volte i figli ricevono un messaggio solo.
 CONFERME = DATI / "conferme_famiglia.json"
 ARGOMENTI_CONFERMA = ("pasto", "visita", "appuntamento", "altro")
 PAUSA_CONFERME = timedelta(hours=2)
-NOTTE_DALLE, NOTTE_ALLE = 22, 7
 
 DEFINIZIONI = [
     {
@@ -97,14 +98,15 @@ def avvisa_famiglia(motivo: str) -> str:
     partiti = avvisi.invia(f"⚠️ Nina, ore {ora}: {motivo}\nPassate da {NOME_NONNA} o chiamatela.")
     if partiti:
         return f"Avviso partito: lo hanno ricevuto {partiti} familiari."
+    sospesi.aggiungi_avviso(motivo)  # si riprova da soli appena si può
     return "Avviso NON partito (Telegram non raggiungibile o nessun familiare configurato). Non dirle che hai avvisato."
 
 
 def chiedi_conferma_famiglia(argomento: str, domanda: str, adesso: datetime | None = None) -> str:
     adesso = adesso or datetime.now()
-    if adesso.hour >= NOTTE_DALLE or adesso.hour < NOTTE_ALLE:
-        return ("Domanda NON mandata: è notte e i figli dormono. Non dirle che l'hai chiesto: ricordale con "
-                "dolcezza che è notte e che adesso si riposa.")
+    if bacheca.e_notte(adesso):
+        return ("Domanda NON mandata: a quest'ora i figli riposano. Non dirle che l'hai chiesto: proponile con "
+                "dolcezza di riposare ancora un po'.")
     try:
         fatte = json.loads(CONFERME.read_text(encoding="utf-8"))
     except (FileNotFoundError, ValueError):

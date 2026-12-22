@@ -9,10 +9,12 @@ import os
 import subprocess
 import sys
 import time
+from datetime import datetime
 
 import bacheca
 import pillola
 import registro
+import sospesi
 import strumenti
 from config import DATI, MODELLO, MODELLO_TRASCRIZIONE, MODELLO_VOCE, NOME_NONNA
 
@@ -39,7 +41,9 @@ def esegui_azioni() -> None:
             suona_canzone()
 
 
-def leggi_annunci(nina, parla) -> None:
+def leggi_annunci(nina, parla, adesso: datetime | None = None) -> None:
+    if bacheca.e_notte(adesso) and not nina.e_sveglia():
+        return  # dorme: i messaggi restano in coda fino al mattino o finché non parla lei
     for annuncio in bacheca.prendi_annunci():
         testo = f"{NOME_NONNA}, sono Nina. Ti porto un messaggio di {annuncio['da']}: {annuncio['testo']}"
         print(f"📨 {testo}")
@@ -51,6 +55,24 @@ def leggi_annunci(nina, parla) -> None:
             print(f"⚠️  annuncio non letto: {errore}")
             bacheca.aggiungi_annuncio(annuncio["testo"], annuncio["da"])  # riprovo al giro dopo
             time.sleep(5)
+
+
+def capisci_e_rispondi(pcm: bytes, trascrivi, rispondi) -> str | None:
+    """Dalla frase registrata alla risposta. Se qualcosa non va, la frase resta da mandare ai figli."""
+    inizio = time.monotonic()
+    detto = None
+    try:
+        detto = trascrivi(pcm)
+        if len(detto) < 2:
+            return None
+        print(f"🎙️  {detto}   (trascritto in {time.monotonic() - inizio:.1f}s)")
+        return rispondi(detto)
+    except Exception:
+        if detto is None:
+            sospesi.aggiungi_audio(pcm)
+        else:
+            sospesi.aggiungi_detto(detto)
+        raise
 
 
 def modo_testo() -> None:
@@ -85,6 +107,8 @@ def modo_radio(eco: bool) -> None:
             parla("Sono Nina, sono accesa.")
         except Exception as errore:
             print(f"⚠️  saluto di avvio non riuscito: {errore}")
+    if not eco:
+        sospesi.avvia(trascrivi)
     while True:
         if bacheca.in_pausa():
             time.sleep(5)
@@ -106,11 +130,12 @@ def modo_radio(eco: bool) -> None:
         inizio = time.monotonic()
         print(f"✂️  frase di {len(pcm) / 32000:.1f} s, trascrivo…")
         try:
-            detto = trascrivi(pcm)
-            if len(detto) < 2:
+            if eco:
+                risposta = trascrivi(pcm)
+            else:
+                risposta = capisci_e_rispondi(pcm, trascrivi, nina.rispondi)
+            if not risposta:
                 continue
-            print(f"🎙️  {detto}   (trascritto in {time.monotonic() - inizio:.1f}s)")
-            risposta = detto if eco else nina.rispondi(detto)
             print(f"📻 {risposta}   ({time.monotonic() - inizio:.1f}s prima di parlare)")
             parla(risposta)
             if voce.primo_suono:  # in più c'è ~1 s di silenzio che serve a capire che la frase è finita

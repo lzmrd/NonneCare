@@ -35,7 +35,8 @@ RICHIESTA_CONSIGLIO = ("[consiglio] Dai alla famiglia un consiglio pratico su co
 DEFINIZIONI = [
     {
         "name": "di_alla_nonna",
-        "description": "La radio legge alla nonna un messaggio della famiglia appena lei non sta parlando.",
+        "description": ("La radio legge alla nonna un messaggio della famiglia appena lei non sta parlando. "
+                        "Di notte, se lei dorme, aspetta il mattino."),
         "input_schema": {
             "type": "object",
             "properties": {
@@ -120,9 +121,12 @@ DEFINIZIONI = [
 
 # --- Strumenti -------------------------------------------------------------------------------
 
-def di_alla_nonna(messaggio: str, da_parte_di: str) -> str:
+def di_alla_nonna(messaggio: str, da_parte_di: str, adesso: datetime | None = None) -> str:
     bacheca.aggiungi_annuncio(messaggio, da_parte_di)
     registro.annota("messaggio_famiglia", da=da_parte_di, testo=messaggio)
+    if bacheca.e_notte(adesso):
+        return ("Messaggio in coda. È notte: se lei è sveglia e sta parlando con Nina lo sente adesso, altrimenti "
+                f"la radio non la sveglia e glielo legge al mattino, dalle {bacheca.NOTTE_ALLE}. Dillo a chi scrive.")
     return "Messaggio in coda: la radio lo leggerà appena lei non sta parlando."
 
 

@@ -12,6 +12,13 @@ from config import DATI
 
 ANNUNCI = DATI / "da_annunciare.jsonl"
 PAUSA = DATI / "pausa_fino.txt"
+# Modalità notturna: messaggi in attesa se lei dorme, niente domande ai figli, volume più basso
+NOTTE_DALLE, NOTTE_ALLE = 22, 8
+
+
+def e_notte(adesso: datetime | None = None) -> bool:
+    ora = (adesso or datetime.now()).hour
+    return ora >= NOTTE_DALLE or ora < NOTTE_ALLE
 
 
 def aggiungi_annuncio(testo: str, mittente: str) -> None:

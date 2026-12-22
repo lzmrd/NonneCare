@@ -9,6 +9,7 @@ import strumenti
 from config import CARTELLA, DATI, MODELLO, NOME_NONNA
 
 PAUSA_NUOVA_CONVERSAZIONE_S = 15 * 60  # dopo 15 minuti di silenzio si ricomincia (e Nina si ripresenta)
+SVEGLIA_S = 30 * 60  # se ha parlato da meno di mezz'ora la consideriamo sveglia
 GIRI_MASSIMI = 4                        # risposte con strumenti in fila, al massimo
 RISPOSTA_DI_RISERVA = "Sono Nina, sono qui con te, {nome}."
 
@@ -38,10 +39,14 @@ class Nina:
         self.messaggi: list = []
         self.sistema = _prompt()
         self.ultimo_scambio = 0.0
+        self.ultima_sua_frase: float | None = None  # quando ha parlato lei (non Nina)
         self.annunci_recenti: list[tuple[float, str]] = []  # messaggi della famiglia appena letti alla nonna
 
     def ricorda_annuncio(self, testo: str) -> None:
         self.annunci_recenti.append((time.monotonic(), testo))
+
+    def e_sveglia(self) -> bool:
+        return self.ultima_sua_frase is not None and time.monotonic() - self.ultima_sua_frase < SVEGLIA_S
 
     def _nuova_conversazione(self) -> None:
         # Si riparte da zero invece di accorciare la storia: niente modifiche ai turni già inviati
@@ -50,6 +55,7 @@ class Nina:
 
     def rispondi(self, detto: str) -> str:
         """Risponde a quello che ha detto la nonna."""
+        self.ultima_sua_frase = time.monotonic()
         registro.annota("nonna", testo=detto)
         contesto = "".join(f"(Poco fa la radio le ha letto questo messaggio della famiglia: \"{t}\") "
                            for quando, t in self.annunci_recenti if time.monotonic() - quando < 30 * 60)

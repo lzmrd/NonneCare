@@ -35,6 +35,7 @@ TELEGRAM_TOKEN=...
 NINA_VOCE_ID=...            # ID della voce scelta su ElevenLabs
 FAMIGLIA_CHAT_ID=...        # chat dei familiari, separate da virgola (python avvisi.py per trovarle)
 NINA_NOME_NONNA=...
+# NINA_VOLUME_NOTTE=0.5     # dalle 22 alle 8: 1 = come di giorno, 0.5 = metà
 # solo con una cassa Bluetooth (dispositivo "cassa" definito in ~/.asoundrc con bluez-alsa):
 # NINA_ALTOPARLANTE=cassa
 # NINA_OPZIONI_APLAY=-B 2000000 -R 500000

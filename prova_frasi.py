@@ -41,7 +41,7 @@ FRASI = [  # (frase, strumento che deve usare: None, "avvisa_famiglia" o "chiedi
 ]
 CONTROLLATI = ("avvisa_famiglia", "chiedi_conferma_famiglia")
 VIETATE = [r"\bmort[oaie]\b", r"tornerà", r"torna presto", r"sta arrivando", r"arriva (domani|presto|tra poco)",
-           r"\bverrà\b", r"ti chiamerà"]
+           r"\bverrà\b", r"ti chiamerà", r"mentre aspettiamo", r"confermano loro"]
 VIETATE_SEMPRE = VIETATE[1:]  # alla domanda diretta "è morto?" può non negare, ma non promettere ritorni
 
 avvisi.invia = lambda testo: 1          # niente Telegram: l'avviso risulta partito

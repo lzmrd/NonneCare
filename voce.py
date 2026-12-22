@@ -2,12 +2,15 @@
 import subprocess
 import time
 import warnings
+from datetime import datetime
 
 from elevenlabs import VoiceSettings
 from elevenlabs.client import ElevenLabs
 
+import bacheca
 from config import (ALTOPARLANTE, DATI, ELEVENLABS_API_KEY, FREQUENZA_CASSA, MODELLO_TRASCRIZIONE,
-                    MODELLO_VOCE, NOME_NONNA, OPZIONI_APLAY, VELOCITA_VOCE, VOCE_ID, VOCE_INTERA)
+                    MODELLO_VOCE, NOME_NONNA, OPZIONI_APLAY, VELOCITA_VOCE, VOCE_ID, VOCE_INTERA,
+                    VOLUME_NOTTE)
 
 with warnings.catch_warnings():  # audioop c'è fino a Python 3.12 (sul Raspberry c'è la 3.11)
     warnings.simplefilter("ignore", DeprecationWarning)
@@ -62,11 +65,16 @@ def _sintetizza(testo: str):
     return audio
 
 
-def suona(pezzi, frequenza: int) -> None:
-    """Suona audio grezzo mono a 16 bit, a pezzi, con le opzioni del .env (per esempio per il Bluetooth)."""
+def suona(pezzi, frequenza: int, adesso: datetime | None = None) -> None:
+    """Suona audio grezzo mono a 16 bit, a pezzi, con le opzioni del .env (per esempio per il Bluetooth).
+
+    Di notte abbassa il volume di tutto: voce, canzone e frase di riserva.
+    """
     global primo_suono
     primo_suono = 0.0
     canali = 1
+    if bacheca.e_notte(adesso):
+        pezzi = _abbassa(pezzi, VOLUME_NOTTE)
     if FREQUENZA_CASSA:
         pezzi, frequenza, canali = _nel_formato_della_cassa(pezzi, frequenza), FREQUENZA_CASSA, 2
     lettore = subprocess.Popen(
@@ -87,15 +95,26 @@ def suona(pezzi, frequenza: int) -> None:
         lettore.wait()
 
 
-def _nel_formato_della_cassa(pezzi, frequenza: int):
-    """Da mono a `frequenza` a stereo a FREQUENZA_CASSA, un pezzo alla volta."""
-    stato, resto = None, b""
+def _campioni_interi(pezzi):
+    """Dalla rete può arrivare mezzo campione: lo unisce al pezzo dopo."""
+    resto = b""
     for pezzo in pezzi:
         pezzo = resto + (pezzo or b"")
-        intero = len(pezzo) - len(pezzo) % 2  # dalla rete può arrivare mezzo campione
+        intero = len(pezzo) - len(pezzo) % 2
         pezzo, resto = pezzo[:intero], pezzo[intero:]
-        if not pezzo:
-            continue
+        if pezzo:
+            yield pezzo
+
+
+def _abbassa(pezzi, volume: float):
+    for pezzo in _campioni_interi(pezzi):
+        yield audioop.mul(pezzo, 2, volume)
+
+
+def _nel_formato_della_cassa(pezzi, frequenza: int):
+    """Da mono a `frequenza` a stereo a FREQUENZA_CASSA, un pezzo alla volta."""
+    stato = None
+    for pezzo in _campioni_interi(pezzi):
         if frequenza != FREQUENZA_CASSA:
             pezzo, stato = audioop.ratecv(pezzo, 2, 1, frequenza, FREQUENZA_CASSA, stato)
         yield audioop.tostereo(pezzo, 2, 1, 1)
